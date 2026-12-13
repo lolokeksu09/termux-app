@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Validation build only: ephemeral APT key, no public repository, no release APK.
+set -euo pipefail
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+src=$(realpath "$1")
+out=$(realpath -m "$2")
+image="$3"
+[[ "$image" == ventry-ci-builder:5a6d1c1 ]] || exit 1
+[[ "$(git -C "$src" rev-parse HEAD)" == 5a6d1c1eb868795dce83a6c269387b9f82d21805 ]] || exit 1
+[[ -z "$(git -C "$src" status --porcelain)" ]] || exit 1
+[[ ! -e "$out" ]] || exit 1
+mkdir -p "$out/evidence" "$out/apt/pool/main" "$out/bootstrap"
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d)
+export TERMUX_BUILDER_IMAGE_NAME="$image"
+export CONTAINER_NAME="ventry-native-ci-$$"
+cleanup() {
+    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    gpgconf --kill all >/dev/null 2>&1 || true
+    rm -rf "$GNUPGHOME"
+}
+trap cleanup EXIT
+gpg --batch --passphrase '' --quick-generate-key 'Ventry CI validation only' rsa2048 sign 1d
+fingerprint=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr" {print $10; exit}')
+gpg --batch --export "$fingerprint" > "$out/validation-public.gpg"
+python3 "$here/prepare-packages.py" "$src" --repo-url https://ventry-build.invalid/apt/main \
+    --public-key "$out/validation-public.gpg" --fingerprint "$fingerprint"
+git -C "$src" diff --stat > "$out/evidence/package-overlay-stat.txt"
+docker image inspect "$image" --format '{{.Id}}' > "$out/evidence/builder-image-id.txt"
+(
+    cd "$src"
+    ./scripts/run-docker.sh sudo mkdir -p /data/data/dev.ventry.terminal/files/usr
+    ./scripts/run-docker.sh sudo chown -R "$(id -u):$(id -g)" /data/data/dev.ventry.terminal
+    ./scripts/run-docker.sh sudo ln -sfn /data/data/dev.ventry.terminal/files/usr/opt/aosp /system
+    packages=(apt bash bzip2 command-not-found coreutils curl dash diffutils findutils gawk grep gzip less procps psmisc sed tar termux-core termux-exec termux-keyring termux-tools util-linux xz-utils ed debianutils dos2unix inetutils lsof nano net-tools patch unzip openssh git)
+    ./scripts/run-docker.sh ./build-package.sh -a aarch64 \
+        -o /home/builder/termux-packages/output/ventry-ci-aarch64 "${packages[@]}"
+) 2>&1 | tee "$out/evidence/package-build.log"
+python3 "$here/collect-debs.py" "$src/output/ventry-ci-aarch64" "$out/apt/pool/main" aarch64
+(
+    cd "$out/apt"
+    for arch in all aarch64; do
+        directory="dists/stable/main/binary-$arch"
+        mkdir -p "$directory"
+        dpkg-scanpackages --multiversion --arch "$arch" pool /dev/null > "$directory/Packages"
+        gzip -n -c "$directory/Packages" > "$directory/Packages.gz"
+    done
+    apt-ftparchive -o APT::FTPArchive::Release::Suite=stable \
+        -o APT::FTPArchive::Release::Codename=stable \
+        -o 'APT::FTPArchive::Release::Architectures=aarch64 all' \
+        -o APT::FTPArchive::Release::Components=main release dists/stable > "$out/Release"
+    mv "$out/Release" dists/stable/Release
+    gpg --batch --local-user "$fingerprint" --clearsign --output dists/stable/InRelease dists/stable/Release
+    gpgv --keyring "$out/validation-public.gpg" dists/stable/InRelease
+    find pool -type f -name '*.deb' -print | sort | xargs -r sha256sum > "$out/evidence/package-sha256.txt"
+)
+(
+    cd "$out/bootstrap"
+    repo_uri=$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$out/apt")
+    "$src/scripts/generate-bootstraps.sh" --pm apt --architectures aarch64 --repository "$repo_uri"
+    unzip -t bootstrap-aarch64.zip
+    sha256sum bootstrap-aarch64.zip > "$out/evidence/bootstrap-sha256.txt"
+    unzip -p bootstrap-aarch64.zip etc/apt/sources.list > "$out/evidence/apt-sources.txt"
+    grep -Fx 'deb https://ventry-build.invalid/apt/main/ stable main' "$out/evidence/apt-sources.txt"
+)
+echo "NATIVE_AARCH64_VALIDATION_OK (ephemeral key, no release artifact)"

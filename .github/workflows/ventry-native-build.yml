@@ -1,0 +1,48 @@
+name: Ventry native aarch64 build
+on:
+  push:
+    branches:
+      - 'ventry/**'
+    paths:
+      - '.github/workflows/ventry-native-build.yml'
+      - 'scripts/ventry/build-native-ci.sh'
+      - 'scripts/ventry/prepare-packages.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ventry-native-aarch64-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare disposable build runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils gnupg zip jq
+          df -h
+      - name: Fetch exact upstream recipe revision
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/termux/termux-packages.git "$RUNNER_TEMP/termux-packages"
+          git -C "$RUNNER_TEMP/termux-packages" checkout --detach 5a6d1c1eb868795dce83a6c269387b9f82d21805
+          git -C "$RUNNER_TEMP/termux-packages" rev-parse HEAD
+      - name: Build original pinned-source toolchain
+        run: |
+          docker build --tag ventry-ci-builder:5a6d1c1 "$RUNNER_TEMP/termux-packages/scripts"
+          docker image inspect ventry-ci-builder:5a6d1c1 --format '{{.Id}}'
+          df -h
+      - name: Cross-compile ARM64 packages and assemble validation bootstrap
+        run: |
+          bash scripts/ventry/build-native-ci.sh "$RUNNER_TEMP/termux-packages" "$RUNNER_TEMP/ventry-native" ventry-ci-builder:5a6d1c1
+      - name: Upload validation evidence (not a release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ventry-native-aarch64-evidence
+          path: ${{ runner.temp }}/ventry-native/evidence/
+          if-no-files-found: warn
+          retention-days: 7
