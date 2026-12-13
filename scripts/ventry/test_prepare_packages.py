@@ -45,15 +45,26 @@ class TestOverlay(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.transform(p, apt, keys, tools, "https://example.org/apt")
 
-    def test_foot_mirror_preserves_digest(self):
-        original = ('TERMUX_PKG_VERSION="1.21.0"\n'
-                    'TERMUX_PKG_SRCURL=https://codeberg.org/dnkl/foot/archive/${TERMUX_PKG_VERSION}.tar.gz\n'
-                    'TERMUX_PKG_SHA256=b93b196a3fbab86678c54be627557bdc7b1fc8042d99b14c4a74b149f60bcd52\n')
-        updated = prepare.fix_foot_source(original)
-        self.assertIn("mirrors.edge.kernel.org/gentoo/distfiles/1e/foot-", updated)
-        self.assertEqual(original.splitlines()[-1], updated.splitlines()[-1])
+    def test_bundled_foot_terminfo(self):
+        parts = []
+        for field in ("TERMUX_PKG_VERSION", "TERMUX_PKG_SRCURL", "TERMUX_PKG_SHA256"):
+            indent = " " * (20 if field == "TERMUX_PKG_VERSION" else 19)
+            parts.append(field + '=("keep"\n' + indent +
+                         '"$(. "$TERMUX_SCRIPTDIR/x11-packages/alacritty/build.sh"; echo "$' + field + '")"\n' +
+                         indent + '"$(. "$TERMUX_SCRIPTDIR/x11-packages/foot/build.sh"; echo "$' + field + '")")\n')
+        recipe = "".join(parts) + (
+            '\tcp "$TERMUX_PKG_TMPDIR"/full-terminfo/f/foot{,+base,-direct} "$TI/f/"\n'
+            "\t# Upstream instructions for building foot's terminfo\n"
+            "\t# See: https://codeberg.org/dnkl/foot/src/branch/master/INSTALL.md#terminfo\n"
+            "\tsed 's/@default_terminfo@/foot/g' \"$TERMUX_PKG_SRCDIR/foot/foot.info\" | \\\n"
+            "\ttic -x -e foot,foot-direct -o \"$TI\" -\n")
+        updated = prepare.retain_bundled_foot_terminfo(recipe)
+        self.assertNotIn("x11-packages/foot/build.sh", updated)
+        self.assertNotIn("/foot/foot.info", updated)
+        self.assertEqual(updated.count("x11-packages/alacritty/build.sh"), 3)
+        self.assertIn('full-terminfo/f/foot{,+base,-direct}', updated)
         with self.assertRaises(ValueError):
-            prepare.fix_foot_source(original.replace("1.21.0", "1.22.0"))
+            prepare.retain_bundled_foot_terminfo(recipe.replace("full-terminfo/f/", "missing/"))
 
 
 if __name__ == "__main__":

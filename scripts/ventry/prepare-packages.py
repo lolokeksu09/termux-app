@@ -74,16 +74,33 @@ def transform(properties, apt, keyring, tools, url):
     return properties, apt, keyring, tools
 
 
-def fix_foot_source(recipe):
-    """Use a historical distfile mirror without changing upstream's trusted digest."""
-    expected = "b93b196a3fbab86678c54be627557bdc7b1fc8042d99b14c4a74b149f60bcd52"
-    if 'TERMUX_PKG_VERSION="1.21.0"' not in recipe or (
-            "TERMUX_PKG_SHA256=" + expected) not in recipe:
-        raise ValueError("Unexpected foot version or SHA-256")
-    return replace_once(recipe,
-        'TERMUX_PKG_SRCURL=https://codeberg.org/dnkl/foot/archive/${TERMUX_PKG_VERSION}.tar.gz',
-        'TERMUX_PKG_SRCURL=https://mirrors.edge.kernel.org/gentoo/distfiles/1e/foot-${TERMUX_PKG_VERSION}.tar.gz')
-
+def retain_bundled_foot_terminfo(recipe):
+    """Keep the pinned ncurses foot entries; remove only the optional refresh."""
+    if 'cp "$TERMUX_PKG_TMPDIR"/full-terminfo/f/foot{,+base,-direct} "$TI/f/"' not in recipe:
+        raise ValueError("Pinned ncurses recipe does not retain bundled foot entries")
+    for field in ("TERMUX_PKG_VERSION", "TERMUX_PKG_SRCURL", "TERMUX_PKG_SHA256"):
+        old = '                   "$(. "$TERMUX_SCRIPTDIR/x11-packages/foot/build.sh"; echo "$' + field + '")")'
+        # Version array has one extra indentation space.
+        if field == "TERMUX_PKG_VERSION":
+            old = " " + old
+        previous = recipe.index(old)
+        if recipe.count(old) != 1 or recipe[previous-1] != "\n":
+            raise ValueError("Unexpected foot array entry: " + field)
+        # Close the preceding array entry instead of leaving a dangling element.
+        if not recipe[:previous].endswith(')"\n'):
+            raise ValueError("Unexpected preceding array item")
+        recipe = recipe[:previous-1] + ")" + recipe[previous+len(old):]
+    refresh = (
+        "\t# Upstream instructions for building foot's terminfo\n"
+        "\t# See: https://codeberg.org/dnkl/foot/src/branch/master/INSTALL.md#terminfo\n"
+        "\tsed 's/@default_terminfo@/foot/g' \"$TERMUX_PKG_SRCDIR/foot/foot.info\" | \\\n"
+        "\ttic -x -e foot,foot-direct -o \"$TI\" -\n"
+    )
+    recipe = replace_once(recipe, refresh,
+        "\t# Ventry: retain bundled foot terminfo; no external archive refresh.\n")
+    if "x11-packages/foot/build.sh" in recipe or "/foot/foot.info" in recipe:
+        raise ValueError("Unexpected remaining external foot source")
+    return recipe
 
 
 def prepare(root, url, key, fingerprint):
@@ -106,14 +123,14 @@ def prepare(root, url, key, fingerprint):
     paths = [root / p for p in ("scripts/properties.sh", "packages/apt/build.sh",
              "packages/termux-keyring/build.sh", "packages/termux-tools/build.sh")]
     outputs = transform(*(p.read_text() for p in paths), url)
-    foot = root / "x11-packages/foot/build.sh"
-    foot_recipe = fix_foot_source(foot.read_text())
+    ncurses = root / "packages/ncurses/build.sh"
+    ncurses_recipe = retain_bundled_foot_terminfo(ncurses.read_text())
     target = root / "packages/termux-keyring/ventry-archive.gpg"
     if target.exists():
         raise ValueError("Unexpected archive key file in clean source")
     for p, content in zip(paths, outputs):
         p.write_text(content)
-    foot.write_text(foot_recipe)
+    ncurses.write_text(ncurses_recipe)
     target.write_bytes(blob)
     print("PACKAGE_OVERLAY_PREPARED", PIN, PACKAGE, url)
 

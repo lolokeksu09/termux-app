@@ -50,6 +50,8 @@ Then run:
 
     bash scripts/ventry/build-package-repo.sh
 
+The overlay retains the bundled ncurses foot terminfo rather than refreshing it from the historical external archive (whose SHA256 no longer matches). All remaining archive checks stay enabled.
+
 The overlay changes the package prefix, apt sources, archive trust key and mirror
 configuration only; it retains the upstream Java namespace and prevents
 downloading original binary dependencies. Builds the bootstrap package set plus
