@@ -1,0 +1,39 @@
+name: Ventry pipeline checks
+on:
+  push:
+    branches:
+      - 'ventry/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate scripts
+        run: |
+          python3 -m unittest discover -s scripts/ventry -p 'test_*.py' -v
+          python3 -m py_compile scripts/ventry/prepare-packages.py scripts/ventry/collect-debs.py
+          bash -n scripts/ventry/build-package-repo.sh scripts/ventry/build-apk.sh
+      - name: Validate overlay against actual pinned upstream sources
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/termux/termux-packages.git "$RUNNER_TEMP/package-source"
+          git -C "$RUNNER_TEMP/package-source" checkout --detach 5a6d1c1eb868795dce83a6c269387b9f82d21805
+          python3 - "$RUNNER_TEMP/package-source" <<'PY'
+          import importlib.util
+          import pathlib
+          import sys
+          spec = importlib.util.spec_from_file_location("overlay", "scripts/ventry/prepare-packages.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          root = pathlib.Path(sys.argv[1])
+          inputs = [root / f for f in ("scripts/properties.sh", "packages/apt/build.sh", "packages/termux-keyring/build.sh", "packages/termux-tools/build.sh")]
+          result = mod.transform(*(p.read_text() for p in inputs), "https://example.org/apt")
+          for p, content in zip(inputs, result):
+              p.write_text(content)
+          PY
+          bash -n "$RUNNER_TEMP/package-source/scripts/properties.sh"
+          bash -n "$RUNNER_TEMP/package-source/packages/apt/build.sh"
+          bash -n "$RUNNER_TEMP/package-source/packages/termux-keyring/build.sh"
+          bash -n "$RUNNER_TEMP/package-source/packages/termux-tools/build.sh"
