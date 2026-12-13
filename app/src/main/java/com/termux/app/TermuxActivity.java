@@ -233,6 +233,11 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
         setSettingsButtonView();
 
         setNewSessionButtonView();
+        findViewById(R.id.ventry_open_sessions).setOnClickListener(v ->
+            getDrawer().openDrawer(Gravity.LEFT));
+        View newTab = findViewById(R.id.ventry_new_session);
+        newTab.setOnClickListener(v -> findViewById(R.id.new_session_button).performClick());
+        newTab.setOnLongClickListener(v -> findViewById(R.id.new_session_button).performLongClick());
 
         setToggleKeyboardView();
 
@@ -779,7 +784,65 @@ public final class TermuxActivity extends Activity implements ServiceConnection 
 
 
     public void termuxSessionListNotifyUpdated() {
-        mTermuxSessionListViewController.notifyDataSetChanged();
+        if (mTermuxSessionListViewController != null) {
+            mTermuxSessionListViewController.notifyDataSetChanged();
+        }
+        refreshVentrySessionStrip();
+    }
+
+    /** Display the live sessions owned by the original service. */
+    public void refreshVentrySessionStrip() {
+        android.widget.LinearLayout tabs = findViewById(R.id.ventry_session_tabs);
+        android.widget.HorizontalScrollView scroll = findViewById(R.id.ventry_session_scroll);
+        View add = findViewById(R.id.ventry_new_session);
+        if (tabs == null || scroll == null || add == null) return;
+        tabs.removeAllViews();
+        TerminalSession current = getCurrentSession();
+        add.setEnabled(mTermuxService != null && current != null);
+        if (mTermuxService == null) return;
+        final float density = getResources().getDisplayMetrics().density;
+        View selectedTab = null;
+        for (int i = 0; i < mTermuxService.getTermuxSessionsSize(); i++) {
+            com.termux.shared.shell.TermuxSession entry = mTermuxService.getTermuxSession(i);
+            if (entry == null || entry.getTerminalSession() == null) continue;
+            final TerminalSession session = entry.getTerminalSession();
+            android.widget.Button tab = new android.widget.Button(this);
+            tab.setAllCaps(false);
+            tab.setSingleLine(true);
+            tab.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            tab.setMaxWidth(Math.round(180 * density));
+            tab.setMinWidth(Math.round(48 * density));
+            String name = session.mSessionName;
+            String label = (name == null || name.trim().isEmpty())
+                ? getString(R.string.ventry_session_number, i + 1) : name;
+            boolean selected = session == current;
+            tab.setText(selected ? "● " + label : label);
+            tab.setSelected(selected);
+            if (selected) {
+                tab.setTypeface(tab.getTypeface(), android.graphics.Typeface.BOLD);
+                selectedTab = tab;
+            }
+            if (!session.isRunning()) {
+                tab.setPaintFlags(tab.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            }
+            tab.setOnClickListener(v -> mTermuxTerminalSessionClient.setCurrentSession(session));
+            tab.setOnLongClickListener(v -> {
+                mTermuxTerminalSessionClient.renameSession(session);
+                return true;
+            });
+            tabs.addView(tab, new android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Math.round(48 * density)));
+        }
+        if (selectedTab != null) {
+            final View target = selectedTab;
+            scroll.post(() -> {
+                if (target.getParent() != tabs) return;
+                int left = target.getLeft(), right = target.getRight();
+                if (left < scroll.getScrollX()) scroll.smoothScrollTo(left, 0);
+                else if (right > scroll.getScrollX() + scroll.getWidth())
+                    scroll.smoothScrollTo(right - scroll.getWidth(), 0);
+            });
+        }
     }
 
     public boolean isVisible() {

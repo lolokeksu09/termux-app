@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ventry_open_sessions">Открыть список терминалов</string>
+    <string name="ventry_session_number">Сессия %1$d</string>
+</resources>

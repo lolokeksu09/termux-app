@@ -27,7 +27,7 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.termux"
+        applicationId "dev.ventry.terminal"
         minSdkVersion project.properties.minSdkVersion.toInteger()
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
         versionCode 1002
@@ -36,8 +36,8 @@ android {
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
 
-        manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.termux"
-        manifestPlaceholders.TERMUX_APP_NAME = "Termux"
+        manifestPlaceholders.TERMUX_PACKAGE_NAME = "dev.ventry.terminal"
+        manifestPlaceholders.TERMUX_APP_NAME = "Ventry Terminal"
         manifestPlaceholders.TERMUX_API_APP_NAME = "Termux:API"
         manifestPlaceholders.TERMUX_BOOT_APP_NAME = "Termux:Boot"
         manifestPlaceholders.TERMUX_FLOAT_APP_NAME = "Termux:Float"
@@ -62,24 +62,31 @@ android {
         }
     }
 
+    // Never use the publicly distributed upstream signing key.
     signingConfigs {
-        debug {
-            storeFile file('dev_keystore.jks')
-            keyAlias 'alias'
-            storePassword 'xrj45yWGLbsO7W0v'
-            keyPassword 'xrj45yWGLbsO7W0v'
+        ventry {
+            def required = { String key ->
+                def value = System.getenv(key)
+                if (!value) throw new GradleException("Missing signing environment variable: " + key)
+                return value
+            }
+            storeFile file(required("VENTRY_KEYSTORE"))
+            storePassword required("VENTRY_STORE_PASSWORD")
+            keyAlias required("VENTRY_KEY_ALIAS")
+            keyPassword required("VENTRY_KEY_PASSWORD")
         }
     }
 
     buildTypes {
         release {
+            signingConfig signingConfigs.ventry
             minifyEnabled true
             shrinkResources false // Reproducible builds
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
 
         debug {
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.ventry
         }
     }
 
@@ -142,47 +149,27 @@ def validateVersionName(String versionName) {
         throw new GradleException("The versionName '"  + versionName + "' is not a valid version as per semantic version '2.0.0' spec in the format 'major.minor.patch(-prerelease)(+buildmetadata)'. https://semver.org/spec/v2.0.0.html.")
 }
 
+// Accept only explicitly supplied bootstrap archives built for the Ventry prefix.
 def downloadBootstrap(String arch, String expectedChecksum, String version) {
+    def bootstrapDir = System.getenv("VENTRY_BOOTSTRAP_DIR")
+    def expected = System.getenv("VENTRY_BOOTSTRAP_SHA256_" + arch.toUpperCase(java.util.Locale.ROOT))
+    if (!bootstrapDir || !expected || !(expected ==~ /[0-9a-fA-F]{64}/)) {
+        throw new GradleException("Missing Ventry bootstrap directory or SHA-256 for " + arch)
+    }
+    def source = new File(bootstrapDir, "bootstrap-" + arch + ".zip")
+    if (!source.isFile()) throw new GradleException("Missing custom bootstrap: " + source)
     def digest = java.security.MessageDigest.getInstance("SHA-256")
-
-    def localUrl = "src/main/cpp/bootstrap-" + arch + ".zip"
-    def file = new File(projectDir, localUrl)
-    if (file.exists()) {
-        def buffer = new byte[8192]
-        def input = new FileInputStream(file)
-        while (true) {
-            def readBytes = input.read(buffer)
-            if (readBytes < 0) break
-            digest.update(buffer, 0, readBytes)
-        }
-        def checksum = new BigInteger(1, digest.digest()).toString(16)
-        while (checksum.length() < 64) { checksum = "0" + checksum }
-        if (checksum == expectedChecksum) {
-            return
-        } else {
-            logger.quiet("Deleting old local file with wrong hash: " + localUrl)
-            file.delete()
-        }
+    source.withInputStream { input ->
+        byte[] buffer = new byte[65536]
+        int count
+        while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
     }
-
-    def remoteUrl = "https://github.com/termux/termux-packages/releases/download/bootstrap-" + version + "/bootstrap-" + arch + ".zip"
-    logger.quiet("Downloading " + remoteUrl + " ...")
-
-    file.parentFile.mkdirs()
-    def out = new BufferedOutputStream(new FileOutputStream(file))
-
-    def connection = new URL(remoteUrl).openConnection()
-    connection.setInstanceFollowRedirects(true)
-    def digestStream = new java.security.DigestInputStream(connection.inputStream, digest)
-    out << digestStream
-    out.close()
-
-    def checksum = new BigInteger(1, digest.digest()).toString(16)
-    while (checksum.length() < 64) { checksum = "0" + checksum }
-    if (checksum != expectedChecksum) {
-        file.delete()
-        throw new GradleException("Wrong checksum for " + remoteUrl + ": expected: " + expectedChecksum + ", actual: " + checksum)
-    }
+    def actual = digest.digest().encodeHex().toString()
+    if (!actual.equalsIgnoreCase(expected)) throw new GradleException("Bootstrap checksum mismatch: " + arch)
+    def destination = new File(projectDir, "src/main/cpp/bootstrap-" + arch + ".zip")
+    if (source.canonicalFile == destination.canonicalFile) throw new GradleException("Keep bootstrap inputs outside app/src/main/cpp")
+    destination.parentFile.mkdirs()
+    java.nio.file.Files.copy(source.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
 }
 
 clean {
@@ -196,10 +183,10 @@ clean {
 task downloadBootstraps() {
     doLast {
         def version = "2025.03.28-r1+apt-android-7"
-        downloadBootstrap("aarch64", "c8d702b6f742935001c37cda81b8ac69504a95d5cf28f2899532dd8cd4b057eb", version)
-        downloadBootstrap("arm",     "f3bb9d1b32552b34fff41861dbf193ec5ba2848d67d779ac1c7256da6640f85d", version)
-        downloadBootstrap("i686",    "36db3e1ac3547f9a174fd763bd9a484fa1a3449cdd81e1cf2408ff0454f839c6", version)
-        downloadBootstrap("x86_64",  "1c124ec2396ee70a51b0b0a574f29aa659526aa2b9f558f993b2fb05d1e51855", version)
+        downloadBootstrap("aarch64", null, version)
+        downloadBootstrap("arm", null, version)
+        downloadBootstrap("i686", null, version)
+        downloadBootstrap("x86_64", null, version)
     }
 }
 
