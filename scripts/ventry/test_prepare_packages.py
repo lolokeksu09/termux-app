@@ -45,6 +45,16 @@ class TestOverlay(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.transform(p, apt, keys, tools, "https://example.org/apt")
 
+    def test_foot_mirror_preserves_digest(self):
+        original = ('TERMUX_PKG_VERSION="1.21.0"\n'
+                    'TERMUX_PKG_SRCURL=https://codeberg.org/dnkl/foot/archive/${TERMUX_PKG_VERSION}.tar.gz\n'
+                    'TERMUX_PKG_SHA256=b93b196a3fbab86678c54be627557bdc7b1fc8042d99b14c4a74b149f60bcd52\n')
+        updated = prepare.fix_foot_source(original)
+        self.assertIn("mirrors.edge.kernel.org/gentoo/distfiles/1e/foot-", updated)
+        self.assertEqual(original.splitlines()[-1], updated.splitlines()[-1])
+        with self.assertRaises(ValueError):
+            prepare.fix_foot_source(original.replace("1.21.0", "1.22.0"))
+
 
 if __name__ == "__main__":
     unittest.main()

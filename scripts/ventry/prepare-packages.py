@@ -74,6 +74,18 @@ def transform(properties, apt, keyring, tools, url):
     return properties, apt, keyring, tools
 
 
+def fix_foot_source(recipe):
+    """Use a historical distfile mirror without changing upstream's trusted digest."""
+    expected = "b93b196a3fbab86678c54be627557bdc7b1fc8042d99b14c4a74b149f60bcd52"
+    if 'TERMUX_PKG_VERSION="1.21.0"' not in recipe or (
+            "TERMUX_PKG_SHA256=" + expected) not in recipe:
+        raise ValueError("Unexpected foot version or SHA-256")
+    return replace_once(recipe,
+        'TERMUX_PKG_SRCURL=https://codeberg.org/dnkl/foot/archive/${TERMUX_PKG_VERSION}.tar.gz',
+        'TERMUX_PKG_SRCURL=https://mirrors.edge.kernel.org/gentoo/distfiles/1e/foot-${TERMUX_PKG_VERSION}.tar.gz')
+
+
+
 def prepare(root, url, key, fingerprint):
     root, key = pathlib.Path(root).resolve(), pathlib.Path(key).resolve()
     if run("git", "rev-parse", "HEAD", cwd=root) != PIN:
@@ -94,11 +106,14 @@ def prepare(root, url, key, fingerprint):
     paths = [root / p for p in ("scripts/properties.sh", "packages/apt/build.sh",
              "packages/termux-keyring/build.sh", "packages/termux-tools/build.sh")]
     outputs = transform(*(p.read_text() for p in paths), url)
+    foot = root / "x11-packages/foot/build.sh"
+    foot_recipe = fix_foot_source(foot.read_text())
     target = root / "packages/termux-keyring/ventry-archive.gpg"
     if target.exists():
         raise ValueError("Unexpected archive key file in clean source")
     for p, content in zip(paths, outputs):
         p.write_text(content)
+    foot.write_text(foot_recipe)
     target.write_bytes(blob)
     print("PACKAGE_OVERLAY_PREPARED", PIN, PACKAGE, url)
 
