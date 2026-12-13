@@ -1,6 +1,8 @@
 import importlib.util
 import pathlib
 import unittest
+import subprocess
+import tempfile
 
 spec = importlib.util.spec_from_file_location("prepare", pathlib.Path(__file__).with_name("prepare-packages.py"))
 prepare = importlib.util.module_from_spec(spec)
@@ -75,6 +77,38 @@ class TestOverlay(unittest.TestCase):
         self.assertEqual(updated.replace("archive.docbook.org", "docbook.org"), original)
         with self.assertRaises(ValueError):
             prepare.fix_docbook_sources(original + original)
+
+
+    def test_termux_am_maven_fallback_executes(self):
+        recipe = 'TERMUX_PKG_VERSION=0.8.0\ntermux_step_post_get_source() {\n}\n'
+        updated = prepare.fix_termux_am_repositories(recipe)
+        subprocess.run(["bash", "-n"], input=updated, text=True, check=True)
+        original = ("buildscript {\n    repositories {\n        google()\n"
+                    "        mavenCentral()\n    }\n}\nallprojects {\n"
+                    "    repositories {\n        google()\n        mavenCentral()\n    }\n}\n")
+        expected = original.replace(
+            "        mavenCentral()\n",
+            '        mavenCentral()\n        maven { url "https://repo1.maven.org/maven2" }\n')
+        script = ('set -e\nTERMUX_PKG_SRCDIR="$1"\n'
+                  'termux_error_exit() { echo "$*" >&2; return 1; }\n'
+                  + updated + '\ntermux_step_post_get_source\n')
+        with tempfile.TemporaryDirectory() as directory:
+            gradle = pathlib.Path(directory) / "build.gradle"
+            gradle.write_text(original)
+            cmd = ["bash", "-c", script, "test", directory]
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
+            self.assertEqual(gradle.read_text(), expected)
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(gradle.read_text(), expected)
+            gradle.write_text("mavenCentral()\n")
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(gradle.read_text(), "mavenCentral()\n")
+        for changed in (recipe.replace("0.8.0", "0.9.0"), updated,
+                        recipe.replace("termux_step_post_get_source", "unexpected")):
+            with self.assertRaises(ValueError):
+                prepare.fix_termux_am_repositories(changed)
 
 
 if __name__ == "__main__":
