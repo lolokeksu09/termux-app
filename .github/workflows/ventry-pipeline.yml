@@ -15,7 +15,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts/ventry -p 'test_*.py' -v
           python3 -m py_compile scripts/ventry/prepare-packages.py scripts/ventry/collect-debs.py
-          bash -n scripts/ventry/build-package-repo.sh scripts/ventry/build-apk.sh
+          for script in scripts/ventry/*.sh; do bash -n "$script"; done
       - name: Validate overlay against actual pinned upstream sources
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/termux/termux-packages.git "$RUNNER_TEMP/package-source"

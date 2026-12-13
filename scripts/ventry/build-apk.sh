@@ -20,6 +20,8 @@ for arch in aarch64 arm i686 x86_64; do
     var="VENTRY_BOOTSTRAP_SHA256_${arch^^}"
     export "$var=$hash"
 done
+# Remove stale APK outputs before building and verifying this revision.
+./gradlew --no-daemon clean
 # Explicitly stage the archives before native compilation.
 ./gradlew --no-daemon :app:downloadBootstraps
 ./gradlew --no-daemon test :app:assembleRelease
