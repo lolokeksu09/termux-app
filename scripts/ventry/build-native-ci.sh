@@ -9,6 +9,18 @@ image="$3"
 [[ "$image" == ventry-ci-builder:5a6d1c1 ]] || exit 1
 [[ "$(git -C "$src" rev-parse HEAD)" == 5a6d1c1eb868795dce83a6c269387b9f82d21805 ]] || exit 1
 [[ -z "$(git -C "$src" status --porcelain)" ]] || exit 1
+# build-package.sh accepts source recipe names, not generated binary subpackages.
+packages=(termux-am apt bash libbz2 command-not-found coreutils libcurl dash diffutils findutils gawk grep gzip less procps psmisc sed tar termux-core termux-exec termux-keyring termux-tools util-linux liblzma ed debianutils dos2unix inetutils lsof nano net-tools patch unzip openssh git)
+# Fail before creating the signing key or starting the expensive native build.
+for package in "${packages[@]}"; do
+    [[ -f "$src/packages/$package/build.sh" ]] || { echo "Missing source recipe: $package" >&2; exit 1; }
+done
+for mapping in libbz2:bzip2 libcurl:curl liblzma:xz-utils; do
+    parent="${mapping%%:*}"
+    child="${mapping#*:}"
+    [[ -f "$src/packages/$parent/$child.subpackage.sh" ]] || { echo "Missing binary subpackage recipe: $mapping" >&2; exit 1; }
+done
+echo "NATIVE_PACKAGE_RECIPE_PREFLIGHT_OK (${#packages[@]} source recipes)"
 [[ ! -e "$out" ]] || exit 1
 mkdir -p "$out/evidence" "$out/apt/pool/main" "$out/bootstrap"
 export GNUPGHOME
@@ -47,7 +59,6 @@ docker image inspect "$image" --format '{{.Id}}' > "$out/evidence/builder-image-
         [[ "$ok" == 1 ]] || { echo "Both official Maven Central endpoints unavailable" >&2; exit 1; }
     '
     # Keep one upstream build invocation so built-dependency markers remain valid.
-    packages=(termux-am apt bash bzip2 command-not-found coreutils curl dash diffutils findutils gawk grep gzip less procps psmisc sed tar termux-core termux-exec termux-keyring termux-tools util-linux xz-utils ed debianutils dos2unix inetutils lsof nano net-tools patch unzip openssh git)
     ./scripts/run-docker.sh ./build-package.sh -a aarch64 \
         -o /home/builder/termux-packages/output/ventry-ci-aarch64 "${packages[@]}"
 ) 2>&1 | tee "$out/evidence/package-build.log"
