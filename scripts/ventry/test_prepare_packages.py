@@ -79,32 +79,52 @@ class TestOverlay(unittest.TestCase):
             prepare.fix_docbook_sources(original + original)
 
 
-    def test_termux_am_maven_fallback_executes(self):
+    def test_termux_am_selects_reachable_maven_endpoint(self):
         recipe = 'TERMUX_PKG_VERSION=0.8.0\ntermux_step_post_get_source() {\n}\n'
         updated = prepare.fix_termux_am_repositories(recipe)
         subprocess.run(["bash", "-n"], input=updated, text=True, check=True)
         original = ("buildscript {\n    repositories {\n        google()\n"
                     "        mavenCentral()\n    }\n}\nallprojects {\n"
                     "    repositories {\n        google()\n        mavenCentral()\n    }\n}\n")
-        expected = original.replace(
-            "        mavenCentral()\n",
-            '        mavenCentral()\n        maven { url "https://repo1.maven.org/maven2" }\n')
+        mirror = "https://maven-central.storage-download.googleapis.com/maven2"
+        central = "https://repo.maven.apache.org/maven2"
+        alternate = "https://repo1.maven.org/maven2"
         script = ('set -e\nTERMUX_PKG_SRCDIR="$1"\n'
                   'termux_error_exit() { echo "$*" >&2; return 1; }\n'
+                  'curl() {\n'
+                  '    [[ "${!#}" == */kotlin-stdlib-jdk8-1.7.10.pom ]] || return 2\n'
+                  '    printf "%s\\n" "${!#}" >> "$TERMUX_PKG_SRCDIR/probes"\n'
+                  '    [[ "${!#}" == "$MAVEN_TEST_ENDPOINT/"* ]]\n'
+                  '}\n'
+                  'MAVEN_TEST_ENDPOINT="$2"\n'
                   + updated + '\ntermux_step_post_get_source\n')
         with tempfile.TemporaryDirectory() as directory:
             gradle = pathlib.Path(directory) / "build.gradle"
-            gradle.write_text(original)
+            probes = gradle.with_name("probes")
             cmd = ["bash", "-c", script, "test", directory]
-            subprocess.run(cmd, check=True, capture_output=True, text=True)
-            self.assertEqual(gradle.read_text(), expected)
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            for endpoint, attempted in ((mirror, [mirror]), (alternate, [mirror, central, alternate])):
+                with self.subTest(endpoint=endpoint):
+                    gradle.write_text(original)
+                    probes.write_text("")
+                    subprocess.run([*cmd, endpoint], check=True, capture_output=True, text=True)
+                    self.assertEqual(gradle.read_text(), original.replace(
+                        "mavenCentral()", f'maven {{ url "{endpoint}" }}'))
+                    self.assertEqual(
+                        [line.partition("/maven2/")[0] + "/maven2"
+                         for line in probes.read_text().splitlines()], attempted)
+            expected = gradle.read_text()
+            result = subprocess.run([*cmd, mirror], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(gradle.read_text(), expected)
             gradle.write_text("mavenCentral()\n")
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run([*cmd, mirror], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(gradle.read_text(), "mavenCentral()\n")
+            gradle.write_text(original)
+            result = subprocess.run([*cmd, ""], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("No approved Maven Central endpoint", result.stderr)
+            self.assertEqual(gradle.read_text(), original)
         for changed in (recipe.replace("0.8.0", "0.9.0"), updated,
                         recipe.replace("termux_step_post_get_source", "unexpected")):
             with self.assertRaises(ValueError):

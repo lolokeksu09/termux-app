@@ -113,19 +113,35 @@ def fix_docbook_sources(recipe):
 
 
 def fix_termux_am_repositories(recipe):
-    """Use both official Maven Central HTTPS endpoints without changing versions."""
+    """Select a working Central mirror before Gradle resolves dependencies."""
     if "TERMUX_PKG_VERSION=0.8.0\n" not in recipe:
         raise ValueError("Unexpected termux-am recipe version")
     anchor = "termux_step_post_get_source() {\n"
-    if "https://repo1.maven.org/maven2" in recipe:
-        raise ValueError("Unexpected existing Maven Central fallback")
+    if "maven_central_probe" in recipe:
+        raise ValueError("Unexpected existing Maven Central selector")
     patch = r'''    local gradle_file="$TERMUX_PKG_SRCDIR/build.gradle"
+    local maven_central_probe=org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.7.10/kotlin-stdlib-jdk8-1.7.10.pom
+    local maven_central_url
     [[ $(grep -c '^[[:space:]]*mavenCentral()[[:space:]]*$' "$gradle_file") -eq 2 ]] || { termux_error_exit "Unexpected Maven Central declarations"; return 1; }
-    if grep -Fq 'https://repo1.maven.org/maven2' "$gradle_file"; then
-        termux_error_exit "Unexpected existing Maven Central fallback"
+    # Do not leave a rate-limited repo in Gradle's lookup chain. Probe inside
+    # the same builder, then use exactly one Maven Central URL in both scopes.
+    for maven_central_url in \
+        https://maven-central.storage-download.googleapis.com/maven2 \
+        https://repo.maven.apache.org/maven2 \
+        https://repo1.maven.org/maven2; do
+        printf 'Maven Central probe: %s\n' "$maven_central_url"
+        if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 45 --output /dev/null --write-out 'HTTP %{http_code}\n' \
+            "$maven_central_url/$maven_central_probe"; then
+            sed -i -E 's|^([[:space:]]*)mavenCentral\(\)[[:space:]]*$|\1maven { url "'"${maven_central_url}"'" }|' "$gradle_file"
+            printf 'Maven Central selected: %s\n' "$maven_central_url"
+            break
+        fi
+    done
+    if grep -Eq '^[[:space:]]*mavenCentral\(\)[[:space:]]*$' "$gradle_file"; then
+        termux_error_exit "No approved Maven Central endpoint is reachable from the builder"
         return 1
     fi
-    sed -i '/^[[:space:]]*mavenCentral()[[:space:]]*$/a\        maven { url "https://repo1.maven.org/maven2" }' "$gradle_file"
 '''
     return replace_once(recipe, anchor, anchor + patch)
 

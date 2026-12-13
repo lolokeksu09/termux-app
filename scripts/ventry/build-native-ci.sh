@@ -45,19 +45,7 @@ docker image inspect "$image" --format '{{.Id}}' > "$out/evidence/builder-image-
     ./scripts/run-docker.sh sudo mkdir -p /data/data/dev.ventry.terminal/files/usr
     ./scripts/run-docker.sh sudo chown -R "$(id -u):$(id -g)" /data/data/dev.ventry.terminal
     ./scripts/run-docker.sh sudo ln -sfn /data/data/dev.ventry.terminal/files/usr/opt/aosp /system
-    # Resolve the previously failing Java dependency graph before compiling C/C++.
-    ./scripts/run-docker.sh bash -c '
-        set -eu
-        path=org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.7.10/kotlin-stdlib-jdk8-1.7.10.pom
-        ok=0
-        for repo in https://repo.maven.apache.org/maven2 https://repo1.maven.org/maven2; do
-            printf "Maven Central probe: %s\n" "$repo"
-            if curl --fail --silent --show-error --location --connect-timeout 10 --max-time 45 --output /dev/null --write-out "HTTP %{http_code}\n" "$repo/$path"; then
-                ok=1
-            fi
-        done
-        [[ "$ok" == 1 ]] || { echo "Both official Maven Central endpoints unavailable" >&2; exit 1; }
-    '
+    # termux-am's recipe now probes and uses the selected URL inside this builder.
     # Keep one upstream build invocation so built-dependency markers remain valid.
     ./scripts/run-docker.sh ./build-package.sh -a aarch64 \
         -o /home/builder/termux-packages/output/ventry-ci-aarch64 "${packages[@]}"
