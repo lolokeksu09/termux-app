@@ -34,8 +34,11 @@ jobs:
               p.write_text(content)
           ncurses = root / "packages/ncurses/build.sh"
           ncurses.write_text(mod.retain_bundled_foot_terminfo(ncurses.read_text()))
+          docbook = root / "packages/docbook-xml/build.sh"
+          docbook.write_text(mod.fix_docbook_sources(docbook.read_text()))
           PY
           bash -n "$RUNNER_TEMP/package-source/packages/ncurses/build.sh"
+          bash -n "$RUNNER_TEMP/package-source/packages/docbook-xml/build.sh"
           bash -n "$RUNNER_TEMP/package-source/scripts/properties.sh"
           bash -n "$RUNNER_TEMP/package-source/packages/apt/build.sh"
           bash -n "$RUNNER_TEMP/package-source/packages/termux-keyring/build.sh"

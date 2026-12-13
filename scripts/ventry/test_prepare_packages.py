@@ -66,6 +66,16 @@ class TestOverlay(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.retain_bundled_foot_terminfo(recipe.replace("full-terminfo/f/", "missing/"))
 
+    def test_docbook_archive_migration_preserves_hashes(self):
+        old = 'termux_download "https://docbook.org/xml/'
+        original = "".join(old + str(i) + '.zip" \\\n' + "a" * 64 + "\n"
+                           for i in range(5))
+        updated = prepare.fix_docbook_sources(original)
+        self.assertEqual(updated.count("https://archive.docbook.org/xml/"), 5)
+        self.assertEqual(updated.replace("archive.docbook.org", "docbook.org"), original)
+        with self.assertRaises(ValueError):
+            prepare.fix_docbook_sources(original + original)
+
 
 if __name__ == "__main__":
     unittest.main()

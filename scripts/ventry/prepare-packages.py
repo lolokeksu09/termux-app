@@ -103,6 +103,15 @@ def retain_bundled_foot_terminfo(recipe):
     return recipe
 
 
+def fix_docbook_sources(recipe):
+    """Backport upstream's archive host migration, preserving every checksum."""
+    old = 'termux_download "https://docbook.org/xml/'
+    new = 'termux_download "https://archive.docbook.org/xml/'
+    if recipe.count(old) != 5:
+        raise ValueError("Unexpected DocBook download declarations")
+    return recipe.replace(old, new)
+
+
 def prepare(root, url, key, fingerprint):
     root, key = pathlib.Path(root).resolve(), pathlib.Path(key).resolve()
     if run("git", "rev-parse", "HEAD", cwd=root) != PIN:
@@ -125,12 +134,15 @@ def prepare(root, url, key, fingerprint):
     outputs = transform(*(p.read_text() for p in paths), url)
     ncurses = root / "packages/ncurses/build.sh"
     ncurses_recipe = retain_bundled_foot_terminfo(ncurses.read_text())
+    docbook = root / "packages/docbook-xml/build.sh"
+    docbook_recipe = fix_docbook_sources(docbook.read_text())
     target = root / "packages/termux-keyring/ventry-archive.gpg"
     if target.exists():
         raise ValueError("Unexpected archive key file in clean source")
     for p, content in zip(paths, outputs):
         p.write_text(content)
     ncurses.write_text(ncurses_recipe)
+    docbook.write_text(docbook_recipe)
     target.write_bytes(blob)
     print("PACKAGE_OVERLAY_PREPARED", PIN, PACKAGE, url)
 
