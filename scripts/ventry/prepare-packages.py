@@ -112,6 +112,18 @@ def fix_docbook_sources(recipe):
     return recipe.replace(old, new)
 
 
+def fix_debianutils_source(recipe):
+    """Use Debian's timestamped archive without changing the source bytes."""
+    version = 'TERMUX_PKG_VERSION="5.21"'
+    checksum = 'TERMUX_PKG_SHA256=0053dcfd89e5c7dbfb2632450c00af6b8a646eeaaf185bbc8f2915488f994fe5'
+    if not {version, checksum}.issubset(recipe.splitlines()):
+        raise ValueError("Unexpected debianutils source version or checksum")
+    path = "/pool/main/d/debianutils/debianutils_${TERMUX_PKG_VERSION}.tar.xz"
+    old = "TERMUX_PKG_SRCURL=https://deb.debian.org/debian" + path
+    new = "TERMUX_PKG_SRCURL=https://snapshot.debian.org/archive/debian/20241115T204403Z" + path
+    return replace_once(recipe, old + "\n", new + "\n")
+
+
 def fix_termux_am_repositories(recipe):
     """Select a working Central mirror before Gradle resolves dependencies."""
     if "TERMUX_PKG_VERSION=0.8.0\n" not in recipe:
@@ -170,6 +182,8 @@ def prepare(root, url, key, fingerprint):
     ncurses_recipe = retain_bundled_foot_terminfo(ncurses.read_text())
     docbook = root / "packages/docbook-xml/build.sh"
     docbook_recipe = fix_docbook_sources(docbook.read_text())
+    debianutils = root / "packages/debianutils/build.sh"
+    debianutils_recipe = fix_debianutils_source(debianutils.read_text())
     termux_am = root / "packages/termux-am/build.sh"
     termux_am_recipe = fix_termux_am_repositories(termux_am.read_text())
     target = root / "packages/termux-keyring/ventry-archive.gpg"
@@ -179,6 +193,7 @@ def prepare(root, url, key, fingerprint):
         p.write_text(content)
     ncurses.write_text(ncurses_recipe)
     docbook.write_text(docbook_recipe)
+    debianutils.write_text(debianutils_recipe)
     termux_am.write_text(termux_am_recipe)
     target.write_bytes(blob)
     print("PACKAGE_OVERLAY_PREPARED", PIN, PACKAGE, url)

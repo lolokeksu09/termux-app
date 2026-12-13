@@ -79,6 +79,25 @@ class TestOverlay(unittest.TestCase):
             prepare.fix_docbook_sources(original + original)
 
 
+    def test_debianutils_snapshot_preserves_version_checksum_and_filename(self):
+        prefix = "https://deb.debian.org/debian"
+        snapshot = "https://snapshot.debian.org/archive/debian/20241115T204403Z"
+        checksum = "0053dcfd89e5c7dbfb2632450c00af6b8a646eeaaf185bbc8f2915488f994fe5"
+        recipe = ('TERMUX_PKG_VERSION="5.21"\n'
+                  f'TERMUX_PKG_SRCURL={prefix}/pool/main/d/debianutils/debianutils_${{TERMUX_PKG_VERSION}}.tar.xz\n'
+                  f'TERMUX_PKG_SHA256={checksum}\n')
+        updated = prepare.fix_debianutils_source(recipe)
+        self.assertEqual(updated.replace(snapshot, prefix), recipe)
+        result = subprocess.run(
+            ["bash", "-ec", updated + '\nprintf "%s\\n" "$TERMUX_PKG_SRCURL"'],
+            check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(),
+                         snapshot + "/pool/main/d/debianutils/debianutils_5.21.tar.xz")
+        for invalid in (recipe.replace("5.21", "5.22"), recipe.replace(checksum, "0" * 64),
+                        recipe.replace(prefix, "https://example.org"), recipe + recipe, updated):
+            with self.assertRaises(ValueError):
+                prepare.fix_debianutils_source(invalid)
+
     def test_termux_am_selects_reachable_maven_endpoint(self):
         recipe = 'TERMUX_PKG_VERSION=0.8.0\ntermux_step_post_get_source() {\n}\n'
         updated = prepare.fix_termux_am_repositories(recipe)
