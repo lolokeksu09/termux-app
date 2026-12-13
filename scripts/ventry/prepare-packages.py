@@ -112,6 +112,64 @@ def fix_docbook_sources(recipe):
     return recipe.replace(old, new)
 
 
+def fix_termux_am_repositories(recipe):
+    """Use both official Maven Central HTTPS endpoints without changing versions."""
+    if "TERMUX_PKG_VERSION=0.8.0\n" not in recipe:
+        raise ValueError("Unexpected termux-am recipe version")
+    anchor = "termux_step_post_get_source() {\n"
+    patch = (
+        "\tlocal gradle_file=\"$TERMUX_PKG_SRCDIR/build.gradle\"\n"
+        "\t[[ $(grep -c '^[[:space:]]*mavenCentral()[[:space:]]*
+    root, key = pathlib.Path(root).resolve(), pathlib.Path(key).resolve()
+    if run("git", "rev-parse", "HEAD", cwd=root) != PIN:
+        raise ValueError(f"Use pinned package source revision {PIN}")
+    if run("git", "status", "--porcelain", cwd=root):
+        raise ValueError("Use a fresh, clean package source checkout")
+    if not re.fullmatch(r"[A-Fa-f0-9]{40,64}", fingerprint):
+        raise ValueError("An explicit archive signing fingerprint is required")
+    blob = key.read_bytes()
+    if not blob or blob.startswith(b"-----BEGIN"):
+        raise ValueError("Use a binary public key exported via gpg --export")
+    listing = run("gpg", "--batch", "--with-colons", "--show-keys", str(key))
+    rows = [line.split(":") for line in listing.splitlines()]
+    primary = [r for r in rows if r[0] == "pub"]
+    fingerprints = [r[9].upper() for r in rows if r[0] == "fpr"]
+    if len(primary) != 1 or not fingerprints or fingerprints[0] != fingerprint.upper():
+        raise ValueError("Public key does not match the requested archive signer")
+    paths = [root / p for p in ("scripts/properties.sh", "packages/apt/build.sh",
+             "packages/termux-keyring/build.sh", "packages/termux-tools/build.sh")]
+    outputs = transform(*(p.read_text() for p in paths), url)
+    ncurses = root / "packages/ncurses/build.sh"
+    ncurses_recipe = retain_bundled_foot_terminfo(ncurses.read_text())
+    docbook = root / "packages/docbook-xml/build.sh"
+    docbook_recipe = fix_docbook_sources(docbook.read_text())
+    target = root / "packages/termux-keyring/ventry-archive.gpg"
+    if target.exists():
+        raise ValueError("Unexpected archive key file in clean source")
+    for p, content in zip(paths, outputs):
+        p.write_text(content)
+    ncurses.write_text(ncurses_recipe)
+    docbook.write_text(docbook_recipe)
+    termux_am = root / "packages/termux-am/build.sh"
+    termux_am.write_text(fix_termux_am_repositories(termux_am.read_text()))
+    target.write_bytes(blob)
+    print("PACKAGE_OVERLAY_PREPARED", PIN, PACKAGE, url)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=pathlib.Path)
+    parser.add_argument("--repo-url", required=True)
+    parser.add_argument("--public-key", type=pathlib.Path, required=True)
+    parser.add_argument("--fingerprint", required=True)
+    args = parser.parse_args()
+    prepare(args.source, args.repo_url, args.public_key, args.fingerprint)
+ \"$gradle_file\") -eq 2 ]] || termux_error_exit \"Unexpected Maven Central declarations\"\n"
+        "\tsed -i '/^[[:space:]]*mavenCentral()[[:space:]]*$/i\\        maven { url \"https://repo1.maven.org/maven2\" }' \"$gradle_file\"\n"
+    )
+    return replace_once(recipe, anchor, anchor + patch)
+
+
 def prepare(root, url, key, fingerprint):
     root, key = pathlib.Path(root).resolve(), pathlib.Path(key).resolve()
     if run("git", "rev-parse", "HEAD", cwd=root) != PIN:
