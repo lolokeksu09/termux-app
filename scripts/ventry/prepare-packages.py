@@ -135,6 +135,17 @@ def fix_dos2unix_source(recipe):
     return replace_once(recipe, old, new)
 
 
+def fix_nano_source(recipe):
+    """Use the versioned maintainer archive with the original SHA-256."""
+    version = 'TERMUX_PKG_VERSION="8.3"'
+    checksum = "TERMUX_PKG_SHA256=551b717b2e28f7e90f749323686a1b5bbbd84cfa1390604d854a3ca3778f111e"
+    if not {version, checksum}.issubset(recipe.splitlines()):
+        raise ValueError("Unexpected nano source version or checksum")
+    old = "TERMUX_PKG_SRCURL=https://nano-editor.org/dist/latest/nano-$TERMUX_PKG_VERSION.tar.xz\n"
+    new = "TERMUX_PKG_SRCURL=https://nano-editor.org/dist/v8/nano-$TERMUX_PKG_VERSION.tar.xz\n"
+    return replace_once(recipe, old, new)
+
+
 def fix_termux_am_repositories(recipe):
     """Select a working Central mirror before Gradle resolves dependencies."""
     if "TERMUX_PKG_VERSION=0.8.0\n" not in recipe:
@@ -197,6 +208,8 @@ def prepare(root, url, key, fingerprint):
     debianutils_recipe = fix_debianutils_source(debianutils.read_text())
     dos2unix = root / "packages/dos2unix/build.sh"
     dos2unix_recipe = fix_dos2unix_source(dos2unix.read_text())
+    nano = root / "packages/nano/build.sh"
+    nano_recipe = fix_nano_source(nano.read_text())
     termux_am = root / "packages/termux-am/build.sh"
     termux_am_recipe = fix_termux_am_repositories(termux_am.read_text())
     target = root / "packages/termux-keyring/ventry-archive.gpg"
@@ -208,6 +221,7 @@ def prepare(root, url, key, fingerprint):
     docbook.write_text(docbook_recipe)
     debianutils.write_text(debianutils_recipe)
     dos2unix.write_text(dos2unix_recipe)
+    nano.write_text(nano_recipe)
     termux_am.write_text(termux_am_recipe)
     target.write_bytes(blob)
     print("PACKAGE_OVERLAY_PREPARED", PIN, PACKAGE, url)

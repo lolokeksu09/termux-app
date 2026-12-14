@@ -117,6 +117,25 @@ class TestOverlay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.fix_dos2unix_source(invalid)
 
+    def test_nano_versioned_archive_preserves_pin_and_filename(self):
+        old = "https://nano-editor.org/dist/latest"
+        new = "https://nano-editor.org/dist/v8"
+        checksum = "551b717b2e28f7e90f749323686a1b5bbbd84cfa1390604d854a3ca3778f111e"
+        recipe = ('TERMUX_PKG_VERSION="8.3"\n'
+                  f'TERMUX_PKG_SRCURL={old}/nano-$TERMUX_PKG_VERSION.tar.xz\n'
+                  f'TERMUX_PKG_SHA256={checksum}\n')
+        updated = prepare.fix_nano_source(recipe)
+        self.assertEqual(updated.replace(new, old), recipe)
+        output = subprocess.check_output(
+            ["bash", "-ec", updated + '\nprintf "%s\\n" "$TERMUX_PKG_SRCURL"'],
+            text=True)
+        self.assertEqual(output.strip(), new + "/nano-8.3.tar.xz")
+        for invalid in (recipe.replace("8.3", "8.4"),
+                        recipe.replace(checksum, "0" * 64),
+                        recipe + recipe, updated):
+            with self.assertRaises(ValueError):
+                prepare.fix_nano_source(invalid)
+
     def test_termux_am_selects_reachable_maven_endpoint(self):
         recipe = 'TERMUX_PKG_VERSION=0.8.0\ntermux_step_post_get_source() {\n}\n'
         updated = prepare.fix_termux_am_repositories(recipe)
