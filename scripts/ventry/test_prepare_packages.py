@@ -98,6 +98,25 @@ class TestOverlay(unittest.TestCase):
             with self.assertRaises(ValueError):
                 prepare.fix_debianutils_source(invalid)
 
+    def test_dos2unix_migration_preserves_version_checksum_and_filename(self):
+        old = "https://waterlan.home.xs4all.nl/dos2unix"
+        new = "https://downloads.sourceforge.net/dos2unix"
+        checksum = "264742446608442eb48f96c20af6da303cb3a92b364e72cb7e24f88239c4bf3a"
+        recipe = ('TERMUX_PKG_VERSION=7.5.2\n'
+                  f'TERMUX_PKG_SRCURL={old}/dos2unix-${{TERMUX_PKG_VERSION}}.tar.gz\n'
+                  f'TERMUX_PKG_SHA256={checksum}\n')
+        updated = prepare.fix_dos2unix_source(recipe)
+        self.assertEqual(updated.replace(new, old), recipe)
+        result = subprocess.run(
+            ["bash", "-ec", updated + '\nprintf "%s\\n" "$TERMUX_PKG_SRCURL"'],
+            check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), new + "/dos2unix-7.5.2.tar.gz")
+        for invalid in (recipe.replace("7.5.2", "7.5.3"),
+                        recipe.replace(checksum, "0" * 64),
+                        recipe.replace(old, "https://example.org"), recipe + recipe, updated):
+            with self.assertRaises(ValueError):
+                prepare.fix_dos2unix_source(invalid)
+
     def test_termux_am_selects_reachable_maven_endpoint(self):
         recipe = 'TERMUX_PKG_VERSION=0.8.0\ntermux_step_post_get_source() {\n}\n'
         updated = prepare.fix_termux_am_repositories(recipe)

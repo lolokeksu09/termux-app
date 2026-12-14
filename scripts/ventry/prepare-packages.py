@@ -124,6 +124,17 @@ def fix_debianutils_source(recipe):
     return replace_once(recipe, old + "\n", new + "\n")
 
 
+def fix_dos2unix_source(recipe):
+    """Use the maintainer's SourceForge release with the original SHA-256."""
+    version = "TERMUX_PKG_VERSION=7.5.2"
+    checksum = "TERMUX_PKG_SHA256=264742446608442eb48f96c20af6da303cb3a92b364e72cb7e24f88239c4bf3a"
+    if not {version, checksum}.issubset(recipe.splitlines()):
+        raise ValueError("Unexpected dos2unix source version or checksum")
+    old = "TERMUX_PKG_SRCURL=https://waterlan.home.xs4all.nl/dos2unix/dos2unix-${TERMUX_PKG_VERSION}.tar.gz\n"
+    new = "TERMUX_PKG_SRCURL=https://downloads.sourceforge.net/dos2unix/dos2unix-${TERMUX_PKG_VERSION}.tar.gz\n"
+    return replace_once(recipe, old, new)
+
+
 def fix_termux_am_repositories(recipe):
     """Select a working Central mirror before Gradle resolves dependencies."""
     if "TERMUX_PKG_VERSION=0.8.0\n" not in recipe:
@@ -184,6 +195,8 @@ def prepare(root, url, key, fingerprint):
     docbook_recipe = fix_docbook_sources(docbook.read_text())
     debianutils = root / "packages/debianutils/build.sh"
     debianutils_recipe = fix_debianutils_source(debianutils.read_text())
+    dos2unix = root / "packages/dos2unix/build.sh"
+    dos2unix_recipe = fix_dos2unix_source(dos2unix.read_text())
     termux_am = root / "packages/termux-am/build.sh"
     termux_am_recipe = fix_termux_am_repositories(termux_am.read_text())
     target = root / "packages/termux-keyring/ventry-archive.gpg"
@@ -194,6 +207,7 @@ def prepare(root, url, key, fingerprint):
     ncurses.write_text(ncurses_recipe)
     docbook.write_text(docbook_recipe)
     debianutils.write_text(debianutils_recipe)
+    dos2unix.write_text(dos2unix_recipe)
     termux_am.write_text(termux_am_recipe)
     target.write_bytes(blob)
     print("PACKAGE_OVERLAY_PREPARED", PIN, PACKAGE, url)
